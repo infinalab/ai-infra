@@ -97,7 +97,7 @@ export function SystemMap() {
         {view === 'control' && [1, 2, 3, 5, 6, 7].map((i) => <line key={i} x1={mid(i)} y1={78} x2={mid(i)} y2={NY - 4} className="edge dash k-control" markerEnd="url(#arr)" />)}
         {/* runtime band */}
         <g opacity={view === 'control' ? 1 : 0.45}>
-          <rect x={nx(5) - 6} y={NY + NH + 22} width={nx(7) - nx(5) + 6} height={52} rx={10} className="band" style={{ stroke: 'var(--k-comm)', fill: 'rgba(183,155,255,0.07)' }} />
+          <rect x={nx(5) - 6} y={NY + NH + 22} width={nx(7) - nx(5) + 70} height={52} rx={10} className="band" style={{ stroke: 'var(--k-comm)', fill: 'rgba(183,155,255,0.07)' }} />
           <text x={nx(5) + 6} y={NY + NH + 43} className="band-label" style={{ fill: 'var(--k-comm)' }}>
             Distributed training runtime
           </text>
