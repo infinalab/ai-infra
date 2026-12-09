@@ -1,0 +1,108 @@
+import { l } from '@/app/i18n';
+import type { Term } from '@/content/types';
+
+export const terms: Term[] = [
+  {
+    term: 'Bubble (pipeline)',
+    zh: 'Pipeline bubble',
+    def: l('Pipeline parallel 中 stage 因等待 micro-batch 到达或离开而空闲的时间。对均衡 stage、无传输开销的 fill/drain 模型，占总时间 (p−1)/(m+p−1)，相对理想时间为 (p−1)/m——同一段空闲，分母不同。', 'Time a pipeline stage sits idle because micro-batches have not arrived yet or have already left. For the fill/drain model with balanced stages and no transfer cost it is (p−1)/(m+p−1) of total time, or (p−1)/m relative to ideal time — the same idle time over different denominators.'),
+    chapter: 'c10',
+    notSameAs: ['Synchronisation wait', 'Exposed communication'],
+  },
+  {
+    term: 'Micro-batch',
+    zh: 'Micro-batch',
+    def: l('一个 optimizer step 的数据被切成的小份，逐份 forward / backward，梯度累加后才更新一次参数。Pipeline parallel 用它填满各 stage；gradient accumulation 用它在显存有限时凑出更大的 batch。', 'One of the pieces the data of an optimizer step is cut into; each goes through forward / backward and the gradients are accumulated before a single parameter update. Pipeline parallelism uses them to keep stages busy; gradient accumulation uses them to reach a larger batch within limited memory.'),
+    chapter: 'c10',
+    notSameAs: ['Global batch', 'Optimizer step'],
+  },
+  {
+    term: '1F1B',
+    zh: '1F1B 调度',
+    def: l('一种 pipeline schedule：warm-up 之后每个 stage 交替执行一次 forward、一次 backward。它限制的是同时持有激活的 micro-batch 数（约为 stage 数量级，而不是 m）；bubble 需要从它自己的时间线计算，不能直接套 GPipe 式公式。', 'A pipeline schedule in which, after a warm-up, each stage alternates one forward with one backward. What it limits is the number of micro-batches whose activations are held at once (on the order of the number of stages rather than m); its bubble has to be computed from its own timeline, not copied from the GPipe-style formula.'),
+    chapter: 'c10',
+    notSameAs: ['GPipe-style schedule'],
+  },
+  {
+    term: 'In-flight activations',
+    zh: '在途激活',
+    def: l('某个 stage 上 forward 已开始、backward 尚未完成的 micro-batch 数；它们的激活必须留在显存里。GPipe 式调度下等于 m，1F1B 下受 stage 数限制。', 'Number of micro-batches on a stage whose forward has started and whose backward has not finished; their activations must stay in memory. Equal to m under a GPipe-style schedule, bounded by the number of stages under 1F1B.'),
+    chapter: 'c10',
+  },
+  {
+    term: 'Optimizer-step time',
+    zh: 'Optimizer step 时间',
+    def: l('相邻两次参数更新完成之间的墙钟时间，包含其中全部 micro-batch、通信、等待，以及落在该 step 上的 checkpoint 暂停。应同时报告 p50 与 p95。', 'Wall-clock time between two completed parameter updates, including all micro-batches, communication and waits in between, and any checkpoint pause that falls on that step. Report p50 and p95 together.'),
+    chapter: 'c10',
+    notSameAs: ['Micro-batch time'],
+  },
+  {
+    term: 'Loss tokens/s',
+    zh: '有效 loss tokens/s',
+    def: l('每秒产生 loss 的 token 位置数。分子不同于 tokens/s（全部 slot）和 non-padding tokens/s（去掉 padding）；三者共用同一个时间分母，比较吞吐前必须先对齐口径。', 'Token positions per second that contribute to the loss. Its numerator differs from tokens/s (all slots) and from non-padding tokens/s (padding removed); the three share one time denominator, and throughputs can be compared only after agreeing on which one is meant.'),
+    chapter: 'c10',
+    notSameAs: ['tokens/s', 'Non-padding tokens/s'],
+  },
+  {
+    term: 'Exposed communication',
+    zh: '暴露的通信时间',
+    def: l('通信中没有与计算重叠、因而直接加长 step 的那一部分。总通信时间不变时，提高重叠只减少暴露部分。', 'The part of communication that does not overlap with compute and therefore lengthens the step directly. With total communication unchanged, more overlap reduces only the exposed part.'),
+    chapter: 'c10',
+    notSameAs: ['Synchronisation wait', 'Communication volume'],
+  },
+  {
+    term: 'Synchronisation wait',
+    zh: '同步等待',
+    def: l('一个 rank 已就绪，但 collective 因其他参与者未就绪而尚未开始的时间。此时链路是空闲的；原因在最后到达的那个 rank 的上游（数据、CPU 或计算），不一定在网络。', 'Time during which a rank is ready but the collective has not started because another participant is not. The link is idle meanwhile; the cause lies upstream of the last rank to arrive (data, CPU or compute), not necessarily in the network.'),
+    chapter: 'c10',
+    notSameAs: ['Exposed communication'],
+  },
+  {
+    term: 'Straggler',
+    zh: '慢 rank',
+    def: l('同步训练中持续晚于同伴到达同步点的 rank。由于 collective 需要所有参与者，整个作业的 step 时间由它决定。', 'A rank that keeps reaching the synchronisation point later than its peers in synchronous training. Because a collective needs every participant, it sets the step time of the whole job.'),
+    chapter: 'c10',
+  },
+  {
+    term: 'Critical path',
+    zh: '关键路径',
+    def: l('活动依赖图中决定完成时刻的那条链：每个活动的开始恰好等于其前驱的结束。只有缩短这条链上的活动才能缩短总时间；其他活动有余量。', 'The chain in the activity graph that sets the finish time: each activity on it starts exactly when its predecessor ends. Only shortening activities on this chain shortens the total; the others have slack.'),
+    chapter: 'c10',
+    notSameAs: ['Serial sum', 'Perfect-overlap max'],
+  },
+  {
+    term: 'MFU',
+    zh: 'Model FLOPs utilization',
+    def: l('观测吞吐相对于理论最大吞吐的比例；本站的口径为 (6P × tokens/s) ÷ (GPU 数 × 同精度标称峰值 FLOP/s)。它不是设备的 "GPU utilization" 计数器，也不计入重计算的 FLOPs。', 'Observed throughput relative to the theoretical maximum throughput; this site uses (6P × tokens/s) ÷ (GPU count × stated peak FLOP/s at the same precision). It is not the device "GPU utilization" counter and does not count recomputed FLOPs.'),
+    chapter: 'c10',
+    notSameAs: ['GPU utilization', 'HFU'],
+  },
+  {
+    term: 'HFU',
+    zh: 'Hardware FLOPs utilization',
+    def: l('设备上实际执行的 FLOPs 与其理论峰值之比，包含激活重计算等额外工作，因此可以高于 MFU 而模型并没有多训练 token。', 'FLOPs actually executed on a device relative to its theoretical peak, including extra work such as activation recomputation, so it can exceed MFU without the model training any more tokens.'),
+    chapter: 'c10',
+    notSameAs: ['MFU'],
+  },
+  {
+    term: 'GPU utilization',
+    zh: 'GPU 利用率（设备计数器）',
+    def: l('设备级计数器：采样窗口内有 kernel 在执行的时间比例。它不说明 kernel 做了多少有用的浮点运算，也不区分计算与忙等，因此高利用率可以与低吞吐并存。', 'A device-level counter: the share of the sampling window during which some kernel was executing. It says nothing about how much useful floating-point work the kernel did and does not separate compute from busy-waiting, so high utilisation can coexist with low throughput.'),
+    chapter: 'c10',
+    notSameAs: ['MFU'],
+  },
+  {
+    term: 'Strong scaling',
+    zh: 'Strong scaling',
+    def: l('固定总工作量（这里是 global batch），增加设备：每设备 batch 变小，衡量同一份工作快了多少。不随设备数缩小的开销（通信、固定成本）限制 speedup。', 'Fix the total work (here the global batch) and add devices: the per-device batch shrinks and the question is how much faster the same work gets done. Costs that do not shrink with device count (communication, fixed costs) cap the speedup.'),
+    chapter: 'c10',
+    notSameAs: ['Weak scaling'],
+  },
+  {
+    term: 'Weak scaling',
+    zh: 'Weak scaling',
+    def: l('固定每设备工作量（每设备 batch），增加设备：global batch 随之变大，衡量每秒多做了多少工作。吞吐提高不等于达到同一 loss 更快，因为 optimizer step 的含义变了。', 'Fix the work per device (the per-device batch) and add devices: the global batch grows and the question is how much more work gets done per second. Higher throughput is not the same as reaching a given loss sooner, because an optimizer step no longer means the same thing.'),
+    chapter: 'c10',
+    notSameAs: ['Strong scaling'],
+  },
+];

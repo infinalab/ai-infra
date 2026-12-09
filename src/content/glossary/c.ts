@@ -1,0 +1,113 @@
+import { l } from '@/app/i18n';
+import type { Term } from '../types';
+
+export const terms: Term[] = [
+  {
+    term: 'Loader worker',
+    zh: 'Loader worker（数据加载进程）',
+    def: l('在训练进程之外并行读取、解码并组装 batch 的进程。它是 host 上的 CPU 进程，数量受 CPU cores、带宽、存储并发与 host 内存约束。', 'A process outside the training process that reads, decodes and assembles batches in parallel. It is a CPU process on the host; how many are useful is limited by CPU cores, bandwidth, storage concurrency and host memory.'),
+    chapter: 'c04',
+    notSameAs: ['DP replica', 'Rank'],
+  },
+  {
+    term: 'DP replica',
+    zh: 'DP replica（数据并行副本）',
+    def: l('数据并行维度上的一份完整模型。只有 DP replica 独立消费样本；同一 replica 内的 TP / PP / CP ranks 协同处理同一个 batch。数据按 DP replica 分片，而不是按 world rank。', 'One complete copy of the model along the data-parallel dimension. Only DP replicas consume samples independently; TP / PP / CP ranks inside a replica work on the same batch. Data is sharded per DP replica, not per world rank.'),
+    chapter: 'c04',
+    notSameAs: ['Loader worker', 'World size'],
+  },
+  {
+    term: 'Batch queue',
+    zh: 'Batch queue（批队列 / prefetch 队列）',
+    def: l('Loader workers 与训练循环之间的有界队列。常空说明生产侧慢，常满说明消费侧慢；容量决定能吸收多大的短时波动，不改变长期速率。', 'The bounded queue between loader workers and the training loop. Mostly empty means the producer side is slow, mostly full means the consumer side is; its capacity sets how large a short gap can be absorbed and does not change the long-run rate.'),
+    chapter: 'c04',
+    notSameAs: ['Shuffle buffer'],
+  },
+  {
+    term: 'Back-pressure',
+    zh: '背压',
+    def: l('有界队列满时，生产者被迫停下、不再发起新的读取。它把“下游慢”传回上游，并防止无限预取耗尽内存。', 'When a bounded queue is full, producers are forced to stop and start no new reads. It propagates "downstream is slow" upstream and keeps unbounded prefetch from exhausting memory.'),
+    chapter: 'c04',
+  },
+  {
+    term: 'Prefetch',
+    zh: '预取',
+    def: l('在 GPU 需要之前提前准备好若干 batch。能吸收延迟抖动；占用 host 内存，并在 checkpoint 时形成“已生产未消费”的状态。', 'Preparing some batches before the GPU needs them. It absorbs latency jitter, uses host memory and creates "produced but not consumed" state at checkpoint time.'),
+    chapter: 'c04',
+    notSameAs: ['Cache'],
+  },
+  {
+    term: 'Sustained under-supply',
+    zh: '持续供给不足',
+    def: l('平均生产速率低于 GPU 的消费速率。队列永远填不起来，只有提高生产能力（或降低每个 batch 的成本）才能解决。', 'Mean production rate below the GPU\'s consumption rate. The queue never fills, and only more production capacity (or a cheaper batch) fixes it.'),
+    chapter: 'c04',
+    notSameAs: ['Jitter'],
+  },
+  {
+    term: 'Jitter',
+    zh: '短时抖动',
+    def: l('平均供给足够，但个别 batch 因延迟长尾而迟到。表现为 p95 step 时间远高于平均值；足够大的缓冲可以吸收。', 'Mean supply is sufficient but individual batches arrive late because of latency tails. It shows as a p95 step time far above the mean and can be absorbed by a large enough buffer.'),
+    chapter: 'c04',
+    notSameAs: ['Sustained under-supply'],
+  },
+  {
+    term: 'Fetch-bound / decode-bound',
+    zh: 'Fetch-bound / decode-bound',
+    def: l('持续不足时，按一个 batch 的时间主要花在哪里来命名瓶颈：远端请求与传输（fetch），或 CPU 解压、解码与 collate（decode）。两者的修复手段不同。', 'With sustained under-supply, the bottleneck is named after where a batch spends most of its time: remote requests and transfer (fetch) or CPU decompression, decoding and collation (decode). The remedies differ.'),
+    chapter: 'c04',
+  },
+  {
+    term: 'H2D',
+    zh: 'Host-to-device 拷贝',
+    def: l('把 batch 从 host 内存拷到 GPU 显存的最后一跳。与计算串行时每一步都多付这段时间；与计算重叠时通常看不见。', 'The last hop that copies a batch from host memory to GPU memory. Serial with compute, every step pays for it; overlapped with compute, it is usually invisible.'),
+    chapter: 'c04',
+  },
+  {
+    term: 'Pinned memory',
+    zh: 'Pinned（page-locked）memory',
+    def: l('不会被换出的 host 内存页。从这样的内存发起的 H2D 拷贝可以异步进行，从而与 GPU 计算重叠；代价是这部分内存被锁定。', 'Host memory pages that cannot be swapped out. An H2D copy from such memory can run asynchronously and thus overlap GPU compute; the price is that the memory stays locked.'),
+    chapter: 'c04',
+    notSameAs: ['GPU memory'],
+  },
+  {
+    term: 'Map-style dataset',
+    zh: 'Map-style dataset（按索引访问）',
+    def: l('给定索引返回样本的数据集：长度已知、可随机访问，可以对索引做全局 shuffle，恢复只需要 seed、epoch 与位置。', 'A dataset that returns a sample for a given index: known length, random access, global shuffling of indices, and a resume that needs only seed, epoch and position.'),
+    chapter: 'c04',
+    notSameAs: ['Iterable dataset'],
+  },
+  {
+    term: 'Iterable dataset',
+    zh: 'Iterable dataset（流式）',
+    def: l('只能顺序产出“下一个”样本的数据集，适合顺序读取远端大 shard。Shuffle 靠打乱 shard 顺序与 shuffle buffer；分片与恢复状态需要自己管理。', 'A dataset that can only yield the "next" sample in order, suited to reading large remote shards sequentially. Shuffling relies on shard order and a shuffle buffer; sharding and resume state have to be managed explicitly.'),
+    chapter: 'c04',
+    notSameAs: ['Map-style dataset'],
+  },
+  {
+    term: 'Shuffle buffer',
+    zh: 'Shuffle buffer',
+    def: l('大小为 B 的缓冲：每次均匀抽一个输出，再从流中补一个。只能局部打乱——任何样本最多提前 B − 1 位；其内容是恢复时必须保存的状态。', 'A buffer of size B: emit one element chosen uniformly, refill from the stream. It shuffles only locally — no sample moves forward by more than B − 1 — and its contents are state a resume must save.'),
+    chapter: 'c04',
+    notSameAs: ['Global shuffle', 'Batch queue'],
+  },
+  {
+    term: 'Global shuffle',
+    zh: '全局 shuffle',
+    def: l('对整个 epoch 的样本索引做一次 permutation，由 seed 与 epoch 决定。混合充分，但需要随机访问或在离线阶段预先打乱。', 'One permutation of all sample indices of the epoch, determined by seed and epoch. It mixes fully but needs random access or an offline pre-shuffle.'),
+    chapter: 'c04',
+    notSameAs: ['Shuffle buffer'],
+  },
+  {
+    term: 'Sharding contract',
+    zh: '分片合同',
+    def: l('无放回采样时，各 DP replica 的样本集合并集等于整个 epoch、两两交集为空；同一合同在 replica 内的 loader workers 之间再应用一次。drop_last 与补齐造成的遗漏或重复必须是显式策略。', 'Without replacement, the union of the DP replicas\' sample sets is the whole epoch and all pairwise intersections are empty; the same contract applies again across the loader workers of a replica. Losses or repeats from drop_last or padding must be explicit policy.'),
+    chapter: 'c04',
+  },
+  {
+    term: 'Loader state',
+    zh: 'Loader 状态（恢复游标）',
+    def: l('让数据流在重启后原样继续所需的全部状态：数据集版本与稳定的 sample id、epoch、seed、sampler 位置、RNG、shuffle buffer 内容、已预取未消费的样本——每个 worker 与每个 DP rank 各一份，并与模型状态取自同一个 step。', 'Everything needed for the data stream to continue unchanged after a restart: dataset version and stable sample ids, epoch, seed, sampler position, RNG, shuffle-buffer contents and prefetched-but-unconsumed samples — one set per worker and per DP rank, taken at the same step as the model state.'),
+    chapter: 'c04',
+    notSameAs: ['Model checkpoint'],
+  },
+];

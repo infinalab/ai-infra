@@ -1,0 +1,106 @@
+import { l } from '@/app/i18n';
+import type { Term } from '../types';
+
+export const terms: Term[] = [
+  {
+    term: 'Workflow orchestration',
+    zh: '工作流编排',
+    def: l('管理数据准备、验证、训练、评测、发布这些任务之间的依赖、重试与触发时机。它知道“训练任务结束后跑评测”，不知道训练任务内部每一步的梯度同步。', 'Manages dependencies, retries and triggers between tasks such as data preparation, validation, training, evaluation and release. It knows "run evaluation after the training task ends", not the gradient synchronisation inside each training step.'),
+    chapter: 'c05',
+    notSameAs: ['Distributed runtime', 'Admission'],
+  },
+  {
+    term: 'Admission',
+    zh: '资源准入',
+    def: l('决定一个排队中的作业何时可以开始：检查 quota、优先级与可用资源，通过后作业才会去创建 worker。准入回答“现在能不能跑”，不回答“每个 worker 具体落在哪个节点”。', 'Decides when a queued job may start: quota, priority and available resources are checked, and only then does the job create workers. Admission answers "may it run now", not "which node does each worker land on".'),
+    chapter: 'c05',
+    notSameAs: ['Placement', 'Workflow orchestration'],
+  },
+  {
+    term: 'Placement',
+    zh: '放置',
+    def: l('把作业的每个 worker 具体绑定到节点和 GPU 上，同时满足资源量、拓扑与整组约束。空闲总量足够不代表存在可行的 placement。', 'Binds each worker of a job to concrete nodes and GPUs while meeting capacity, topology and gang constraints. Enough free capacity in total does not imply that a feasible placement exists.'),
+    chapter: 'c05',
+    notSameAs: ['Admission'],
+  },
+  {
+    term: 'Gang scheduling',
+    zh: '整组调度',
+    def: l('all-or-nothing：作业需要的全部 worker 同时获得资源才启动，否则一个也不启动。同步分布式训练通常需要它，因为缺一个 rank 整个 step 就无法进行。', 'All-or-nothing: a job starts only when every worker it needs gets resources at the same time, otherwise none start. Synchronous distributed training usually needs it, because a step cannot proceed with one rank missing.'),
+    chapter: 'c05',
+      },
+  {
+    term: 'Topology domain',
+    zh: '拓扑域',
+    def: l('网络意义上“彼此更近”的一组节点，例如同一机架或同一网络块。把一个作业的 worker 放在同一域内，可以让 collective 通信走更短的路径；要求越严格，可行的 placement 越少。', 'A set of nodes that are "closer" in the network, such as one rack or one network block. Keeping a job\'s workers inside one domain shortens the path of its collectives; the stricter the requirement, the fewer feasible placements.'),
+    chapter: 'c05',
+  },
+  {
+    term: 'Distributed runtime',
+    zh: '分布式训练 runtime',
+    def: l('训练进程内部负责并行算法的部分：rank 之间的 collective 通信、梯度同步、参数分片。它以毫秒为尺度协调每一个 step，与以任务为粒度的工作流编排不是同一层。', 'The part inside the training processes that runs the parallel algorithm: collectives between ranks, gradient synchronisation, parameter sharding. It coordinates every step at millisecond scale and is a different layer from task-level workflow orchestration.'),
+    chapter: 'c05',
+    notSameAs: ['Workflow orchestration'],
+  },
+  {
+    term: 'Run manifest',
+    zh: 'Run 清单',
+    def: l('一次训练请求的可追溯记录：run_id、code revision、environment image、dataset release、tokenizer version、parallelism 配置、seeds、资源需求、checkpoint policy 与评测定义。它让“这个模型是怎么来的”可回答，但本身不保证结果可逐位复现。', 'The traceable record of one training request: run_id, code revision, environment image, dataset release, tokenizer version, parallelism configuration, seeds, resource request, checkpoint policy and evaluation definition. It makes "where did this model come from" answerable, but does not by itself make results bitwise reproducible.'),
+    chapter: 'c05',
+    notSameAs: ['Training checkpoint'],
+  },
+  {
+    term: 'Resume',
+    zh: '恢复训练',
+    def: l('故障后开启一个新的 attempt，从最近一个已提交的 checkpoint 继续。需要的状态比加载模型多：参数、optimizer、scheduler / global step、RNG、数据位置必须来自同一个逻辑快照。', 'Starting a new attempt from the newest committed checkpoint after a failure. It needs more state than loading a model: parameters, optimizer, scheduler / global step, RNG and data position must come from the same logical snapshot.'),
+    chapter: 'c06',
+    notSameAs: ['Loading weights'],
+  },
+  {
+    term: 'Training checkpoint',
+    zh: '训练 checkpoint',
+    def: l('持久化保存的训练状态，用于故障后恢复。只有全部分片写完、checksum 匹配并发布了 COMMIT 标记，它才是可用的恢复点。', 'Durably stored training state used to recover from failures. It is a usable recovery point only when all shards are written, checksums match and the COMMIT marker is published.'),
+    chapter: 'c06',
+    notSameAs: ['Activation checkpointing', 'Run manifest'],
+  },
+  {
+    term: 'Activation checkpointing',
+    zh: '激活检查点（重计算）',
+    def: l('一种显存技术：前向时不保留某些中间激活，反向时重新计算它们，用额外计算换激活显存。它不写任何持久化文件，与故障恢复无关。', 'A memory technique: some intermediate activations are not kept in the forward pass and are recomputed in the backward pass, trading extra compute for activation memory. It writes nothing durable and has nothing to do with failure recovery.'),
+    chapter: 'c06',
+    notSameAs: ['Training checkpoint'],
+  },
+  {
+    term: 'Logical snapshot',
+    zh: '逻辑快照',
+    def: l('在同一个 step 边界上取得的一组互相一致的状态：所有 rank 的参数与 optimizer 分片、step 计数、RNG、每个 replica 的数据位置。异步写入必须先固定这份快照，不能只保存仍在被训练修改的参数引用。', 'A mutually consistent set of state taken at one step boundary: parameter and optimizer shards of every rank, step counter, RNG, and each replica\'s data position. Asynchronous writing must pin this snapshot first; saving references to parameters that training keeps mutating is not a snapshot.'),
+    chapter: 'c06',
+  },
+  {
+    term: 'Commit marker',
+    zh: '提交标记',
+    def: l('checkpoint 全部文件写完并通过校验之后最后发布的一个标记。恢复时只把带标记的版本当作候选；名字最新但没有标记的目录是写到一半的残留。', 'A marker published last, after every file of a checkpoint is written and verified. A resume considers only marked versions; a directory that is newest by name but unmarked is the residue of an interrupted write.'),
+    chapter: 'c06',
+  },
+  {
+    term: 'Loader state',
+    zh: 'Loader 状态',
+    def: l('数据侧的进度：sampler / mixture 的位置、每个 replica 已消费到哪里、相关 RNG。遗漏它时模型回到 step c 而数据回到开头，造成重复与漏读，且通常没有任何报错。', 'Progress on the data side: sampler / mixture position, how far each replica has consumed, and the related RNG. Without it the model returns to step c while the data returns to the start, producing duplicates and skips, usually without any error.'),
+    chapter: 'c06',
+    notSameAs: ['Loading weights'],
+  },
+  {
+    term: 'Loading weights',
+    zh: '加载权重',
+    def: l('只读回模型参数。用于推理或作为微调起点是合理的；用于“继续同一次预训练”则会丢失 optimizer 状态、step 计数、LR schedule 位置与数据位置。', 'Reading back model parameters only. Reasonable for inference or as a fine-tuning start; for "continuing the same pretraining run" it loses optimizer state, the step counter, the LR-schedule position and the data position.'),
+    chapter: 'c06',
+    notSameAs: ['Resume'],
+  },
+  {
+    term: 'Bitwise determinism',
+    zh: '逐位确定性',
+    def: l('两次运行得到逐位相同的结果。它比“配置可追踪”“统计可复现”“精确恢复同一数据位置”都强，受浮点运算顺序、内核选择与硬件影响；本站的模型从不声明它。', 'Two runs producing bit-identical results. It is stronger than "config traceable", "statistically reproducible" and "exact data position", and is affected by floating-point operation order, kernel selection and hardware; this site\'s model never claims it.'),
+    chapter: 'c06',
+    notSameAs: ['Run manifest'],
+  },
+];

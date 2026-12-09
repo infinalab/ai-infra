@@ -1,0 +1,367 @@
+import { useMemo, useState } from 'react';
+import { l, num, pct, useT, type L } from '@/app/i18n';
+import { boolF, enumF, numF, useLabConfig } from '@/app/labconfig';
+import { curate, DEFAULT_CURATION, type CurationConfig, type DocRecord, type DropReason, type Stage } from '@/engine/corpus';
+import { DOMAINS, type RawDoc } from '@/fixtures/corpus';
+import { Callout, DataTable, NumField, Rich, Segmented, Stat, Stats, Toggle } from '@/ui/basic';
+import { KV, LabFrame } from '@/ui/LabFrame';
+import { ui } from '@/content/common';
+
+const SCHEMA = {
+  minWords: numF(1, 30, DEFAULT_CURATION.minWords, true),
+  maxSymbolRatio: numF(0.05, 1, DEFAULT_CURATION.maxSymbolRatio),
+  nearThreshold: numF(0.3, 1, DEFAULT_CURATION.nearThreshold),
+  shingleK: numF(1, 5, DEFAULT_CURATION.shingleK, true),
+  nearMethod: enumF(['minhash_lsh', 'all_pairs'] as const, 'minhash_lsh'),
+  contaminationThreshold: numF(0.3, 1, DEFAULT_CURATION.contaminationThreshold),
+  dropRestricted: boolF(true),
+  langEn: boolF(true),
+  langZh: boolF(true),
+  langEs: boolF(true),
+  langDe: boolF(true),
+  seed: numF(1, 999, DEFAULT_CURATION.seed, true),
+  /** Selected document number; 0 = none. */
+  doc: numF(0, 40, 1, true),
+  show: enumF(['all', 'kept', 'dropped'] as const, 'all'),
+};
+
+const STAGE_LABEL: Record<Stage, L> = {
+  ingest: l('导入', 'Ingest'),
+  extract: l('解析提取', 'Extract'),
+  normalize: l('规范化', 'Normalise'),
+  licence: l('使用权限', 'Licence'),
+  pii: l('敏感信息处理', 'PII redaction'),
+  language: l('语言', 'Language'),
+  quality: l('质量过滤', 'Quality filter'),
+  exact_dedup: l('Exact dedup', 'Exact dedup'),
+  near_dedup: l('Near dedup', 'Near dedup'),
+  contamination: l('评测污染检查', 'Eval-contamination check'),
+  release: l('发布', 'Release'),
+};
+
+const REASON_LABEL: Record<DropReason, L> = {
+  licence_restricted: l('授权受限', 'restricted licence'),
+  language_not_allowed: l('语言不在允许列表', 'language not allowed'),
+  too_short: l('太短', 'too short'),
+  symbol_ratio: l('符号占比过高', 'symbol ratio too high'),
+  repeated_lines: l('重复行过多', 'too many repeated lines'),
+  exact_duplicate: l('完全重复', 'exact duplicate'),
+  near_duplicate: l('近似重复', 'near duplicate'),
+  eval_contamination: l('与评测题重合', 'overlaps an evaluation item'),
+};
+
+const LANGS: RawDoc['language'][] = ['en', 'zh', 'es', 'de'];
+
+const c = {
+  title: l('语料加工台：每一步留下了什么、丢掉了什么', 'Curation workbench: what each step keeps and what it drops'),
+  intro: l('40 篇合成文档走过完整处理链。调阈值，看 funnel、领域与语言构成、具体被删的文档，以及 manifest 的 `release_id` 如何随配置改变。', 'Forty synthetic documents go through the whole chain. Move the thresholds and watch the funnel, the domain and language mix, the exact documents removed, and how the manifest `release_id` follows the configuration.'),
+  minWords: l('最少词数 minWords', 'Minimum words (minWords)'),
+  maxSym: l('最大符号占比 maxSymbolRatio', 'Maximum symbol ratio (maxSymbolRatio)'),
+  near: l('Near-dup 阈值（Jaccard ≥）', 'Near-dup threshold (Jaccard ≥)'),
+  k: l('Shingle 大小 k（词）', 'Shingle size k (words)'),
+  method: l('Near-dup 候选检索', 'Near-dup candidate search'),
+  mLsh: l('MinHash + LSH', 'MinHash + LSH'),
+  mAll: l('全部两两比较', 'All pairs'),
+  methodHint: l('LSH 固定为 16 bands × 2 rows；在 MinHash 面板里可调。', 'LSH is fixed at 16 bands × 2 rows here; the MinHash panel lets you change it.'),
+  contam: l('评测污染阈值（Jaccard ≥）', 'Contamination threshold (Jaccard ≥)'),
+  restricted: l('丢弃 licence = restricted', 'Drop licence = restricted'),
+  langs: l('允许的语言', 'Allowed languages'),
+  sKept: l('保留', 'Kept'),
+  sKeptNote: l('共 {n} 篇，保留率 {p}', 'of {n}; retention {p}'),
+  sDropped: l('丢弃', 'Dropped'),
+  sRelease: l('release_id', 'release_id'),
+  sSame: l('与默认配置相同', 'same as the default configuration'),
+  sDiff: l('默认是 {id}', 'default is {id}'),
+  sCompare: l('Near-dup 精确比较次数', 'Near-dup exact comparisons'),
+  sCompareNote: l('全部两两 = {n}；漏掉 {m} 对', 'all pairs = {n}; {m} pairs missed'),
+  funnel: l('处理链 funnel', 'Stage funnel'),
+  hStage: l('Stage', 'Stage'),
+  hIn: l('进入', 'In'),
+  hOut: l('通过', 'Out'),
+  hDropped: l('丢弃', 'Dropped'),
+  hModified: l('改写', 'Modified'),
+  hBar: l('通过量', 'Out, as a bar'),
+  dist: l('保留文档的构成：默认 release 对比当前 release', 'Mix of kept documents: default release vs. current release'),
+  hGroup: l('分组', 'Group'),
+  hRaw: l('原始', 'Raw'),
+  hDefault: l('默认 release', 'Default release'),
+  hNow: l('当前 release', 'Current release'),
+  hDelta: l('份额变化', 'Share change'),
+  pp: l('{x} 个百分点', '{x} pp'),
+  docs: l('文档（点击 doc_id 在 Inspector 中查看全部历史）', 'Documents (click a doc_id to see its full history in the Inspector)'),
+  showAll: l('全部', 'All'),
+  showKept: l('保留', 'Kept'),
+  showDropped: l('丢弃', 'Dropped'),
+  hDoc: l('doc_id', 'doc_id'),
+  hDomain: l('domain', 'domain'),
+  hLang: l('language', 'language'),
+  hRole: l('fixture 角色', 'Fixture role'),
+  hWords: l('词数', 'Words'),
+  hStatus: l('结果', 'Outcome'),
+  kept: l('■ 保留', '■ kept'),
+  droppedAt: l('✕ {stage}：{reason}', '✕ {stage}: {reason}'),
+  manifest: l('Dataset manifest（由引擎生成，可逐项核对）', 'Dataset manifest (generated by the engine; every field can be checked)'),
+  none: l('点击文档表中的任一 doc_id', 'Click any doc_id in the document table'),
+  iRaw: l('原始文本 raw', 'Raw text'),
+  iFinal: l('最终文本（kept 时进入训练）', 'Final text (enters training if kept)'),
+  iFinalDropped: l('被丢弃时的文本', 'Text at the moment it was dropped'),
+  iHistory: l('Transformation history', 'Transformation history'),
+  iCollides: l('冲突对象', 'Collides with'),
+  aKept: l('通过', 'kept'),
+  aModified: l('改写', 'modified'),
+  aDropped: l('丢弃', 'dropped'),
+  rKept: l('{total} 篇里保留 **{kept}** 篇（{p}），丢弃 {dropped} 篇：{breakdown}。', '**{kept}** of {total} documents are kept ({p}) and {dropped} dropped: {breakdown}.'),
+  rNoDrop: l('没有丢弃', 'nothing dropped'),
+  rMixSame: l('领域构成与默认 release 相同（web {w} / code {c} / math {m}）。', 'The domain mix equals the default release (web {w} / code {c} / math {m}).'),
+  rMix: l('与默认 release 相比，构成变了：{changes}。过滤不仅改变数量，也改变模型将看到的领域和语言比例。', 'Compared with the default release the mix has moved: {changes}. A filter changes not just the count but the domain and language proportions the model will see.'),
+  rChange: l('{g} {a} → {b}', '{g} {a} → {b}'),
+  rRelease: l('`release_id` = `{id}`{same}。它由保留文档的 checksum 和完整配置共同决定：哪怕保留集合相同，换一种候选检索方法也会得到新的 id。', '`release_id` = `{id}`{same}. It is derived from the checksum of the kept documents and from the full configuration: even with the same kept set, a different candidate-search method yields a new id.'),
+  rSameSuffix: l('（与默认相同）', ' (same as the default)'),
+  rDiffSuffix: l('（默认是 `{id}`）', ' (the default is `{id}`)'),
+  rMissed: l('LSH 漏掉了 {m} 对真实 near-dup（精确 Jaccard ≥ 阈值但从未被比较），它们留在了 release 里。', 'LSH missed {m} true near-duplicate pairs (exact Jaccard ≥ threshold, never compared); they remain in the release.'),
+  rCaveat: l('**过滤更多不自动等于更好。** 这里能审计的是“留下了什么、为什么”，不是模型质量：本站没有、也不假装有从这些阈值到最终模型能力的函数。', '**Filtering more is not automatically better.** What can be audited here is what was kept and why, not model quality: this site has no function from these thresholds to final model ability and does not pretend to.'),
+  warnTemplate: l('`doc_011` 因与 `doc_010` 的 Jaccard = {j} 被当作 near-dup 删除，而它们是两件不同商品的页面——相似度来自共用的模板文字。这是一次值得质疑的删除。', '`doc_011` was removed as a near-duplicate of `doc_010` at Jaccard {j}, yet they are pages for two different products; the similarity comes from shared template text. This deletion is open to question.'),
+  warnCode: l('`doc_022` 因与 `doc_021` 的 Jaccard = {j} 被删除：同一函数只改了变量名。代码的词级 shingle 对重命名很敏感，阈值要压到这么低才抓得住它。', '`doc_022` was removed for Jaccard {j} with `doc_021`: the same function with one variable renamed. Word shingles of code are sensitive to renaming, so the threshold has to come this low to catch it.'),
+  warnCodeCost: l('代价：同一阈值下 `doc_012`（另一件商品的页面）也被当作 near-dup 删掉了。', 'The cost: at the same threshold `doc_012` (a page for a different product) is deleted as a near-duplicate too.'),
+  a1: l('40 篇文档全部为本站编写的合成文本；来源、licence 与联系方式都是虚构的。', 'All forty documents are synthetic text written for this site; sources, licences and contact strings are invented.'),
+  a2: l('质量规则只有三条可手算的启发式（词数、符号占比、重复行）。真实流水线会用更多信号；这里不给出“质量分”。', 'Quality rules are three heuristics you can compute by hand (word count, symbol ratio, repeated lines). Real pipelines use more signals; no "quality score" is given here.'),
+  a3: l('`content_hash` 与 checksum 是 32 位 FNV-1a 教学哈希，不是密码学校验和。', '`content_hash` and the checksums are 32-bit FNV-1a teaching hashes, not cryptographic checksums.'),
+  a4: l('Near-dup 用词级 k-shingle 的 Jaccard；候选经精确 Jaccard 验证后聚类，每个簇保留 doc_id 最小的一篇。语义去重未实现。', 'Near-dup uses Jaccard over word k-shingles; candidates are verified with exact Jaccard, clustered, and the lowest doc_id of each cluster is kept. Semantic dedup is not implemented.'),
+  a5: l('语言取自来源声明的标签，没有做语言识别。', 'Language is the tag declared by the source; no language identification is run.'),
+};
+
+const idOf = (n: number) => `doc_${String(n).padStart(3, '0')}`;
+const share = (n: number, total: number) => (total > 0 ? n / total : 0);
+
+export default function Pipeline() {
+  const t = useT();
+  const lab = useLabConfig('a.pipeline', '/labs/a/pipeline', SCHEMA);
+  const { cfg, set } = lab;
+  const [manifestOpen, setManifestOpen] = useState(true);
+  const config: CurationConfig = useMemo(
+    () => ({
+      ...DEFAULT_CURATION,
+      minWords: cfg.minWords,
+      maxSymbolRatio: cfg.maxSymbolRatio,
+      nearThreshold: cfg.nearThreshold,
+      shingleK: cfg.shingleK,
+      nearMethod: cfg.nearMethod,
+      contaminationThreshold: cfg.contaminationThreshold,
+      dropRestricted: cfg.dropRestricted,
+      allowedLanguages: LANGS.filter((g) => ({ en: cfg.langEn, zh: cfg.langZh, es: cfg.langEs, de: cfg.langDe })[g]),
+      seed: cfg.seed,
+    }),
+    [cfg],
+  );
+  const r = useMemo(() => curate(config), [config]);
+  const base = useMemo(() => curate(), []);
+  const m = r.manifest;
+  const total = r.records.length;
+  const dropped = total - m.doc_count;
+  const sel: DocRecord | undefined = cfg.doc > 0 ? r.records.find((x) => x.doc.doc_id === idOf(cfg.doc)) : undefined;
+  const maxOut = r.counts[0].in;
+
+  const rawCount = (f: (d: RawDoc) => boolean) => r.records.filter((x) => f(x.doc)).length;
+  const groups = [
+    ...DOMAINS.map((d) => ({ key: `domain=${d}`, raw: rawCount((x) => x.domain === d), def: base.manifest.by_domain[d], now: m.by_domain[d] })),
+    ...LANGS.map((g) => ({ key: `language=${g}`, raw: rawCount((x) => x.language === g), def: base.manifest.by_language[g] ?? 0, now: m.by_language[g] ?? 0 })),
+  ];
+  const cell = (n: number, tot: number) => `${n} (${pct(share(n, tot))})`;
+  const changes = groups
+    .filter((g) => Math.abs(share(g.now, m.doc_count) - share(g.def, base.manifest.doc_count)) >= 0.005)
+    .map((g) => t(c.rChange, { g: g.key.split('=')[1], a: pct(share(g.def, base.manifest.doc_count)), b: pct(share(g.now, m.doc_count)) }));
+  const breakdown = (Object.entries(m.dropped) as [DropReason, number][]).filter(([, n]) => n > 0).map(([k, n]) => `${t(REASON_LABEL[k])} ${n}`);
+  const sameRelease = m.release_id === base.manifest.release_id;
+  const status = (x: DocRecord) => (x.kept ? t(c.kept) : t(c.droppedAt, { stage: t(STAGE_LABEL[x.droppedAt!]), reason: t(REASON_LABEL[x.reason!]) }));
+  const rows = r.records.filter((x) => cfg.show === 'all' || (cfg.show === 'kept') === x.kept);
+  const rec = (id: string) => r.records.find((x) => x.doc.doc_id === id);
+  const templateDrop = rec('doc_011')?.reason === 'near_duplicate' && rec('doc_011')?.collidesWith === 'doc_010';
+  const codeDrop = rec('doc_022')?.reason === 'near_duplicate' && rec('doc_022')?.collidesWith === 'doc_021';
+  const jac = (a: string, b: string) => num(r.pairs.find((p) => p.a === a && p.b === b)?.jaccard ?? NaN, 2);
+
+  return (
+    <LabFrame
+      id="a.pipeline"
+      title={c.title}
+      intro={c.intro}
+      assumptions={[c.a1, c.a2, c.a3, c.a4, c.a5]}
+      config={lab}
+      controls={
+        <>
+          <NumField label={t(c.minWords)} value={cfg.minWords} min={1} max={30} onChange={(v) => set({ minWords: v })} testId="pl-minwords" />
+          <NumField label={t(c.maxSym)} value={cfg.maxSymbolRatio} min={0.05} max={1} step={0.05} onChange={(v) => set({ maxSymbolRatio: v })} testId="pl-maxsym" />
+          <NumField label={t(c.near)} value={cfg.nearThreshold} min={0.3} max={1} step={0.05} onChange={(v) => set({ nearThreshold: v })} testId="pl-near" />
+          <NumField label={t(c.k)} value={cfg.shingleK} min={1} max={5} onChange={(v) => set({ shingleK: v })} testId="pl-k" />
+          <Segmented label={t(c.method)} value={cfg.nearMethod} onChange={(v) => set({ nearMethod: v })} hint={t(c.methodHint)} testId="pl-method" options={[{ value: 'minhash_lsh', label: t(c.mLsh) }, { value: 'all_pairs', label: t(c.mAll) }]} />
+          <NumField label={t(c.contam)} value={cfg.contaminationThreshold} min={0.3} max={1} step={0.05} onChange={(v) => set({ contaminationThreshold: v })} testId="pl-contam" />
+          <Toggle label={t(c.restricted)} checked={cfg.dropRestricted} onChange={(v) => set({ dropRestricted: v })} testId="pl-restricted" />
+          <div className="field" role="group" aria-label={t(c.langs)}>
+            <span className="field-label">{t(c.langs)}</span>
+            <Toggle label="en" checked={cfg.langEn} onChange={(v) => set({ langEn: v })} testId="pl-lang-en" />
+            <Toggle label="zh" checked={cfg.langZh} onChange={(v) => set({ langZh: v })} testId="pl-lang-zh" />
+            <Toggle label="es" checked={cfg.langEs} onChange={(v) => set({ langEs: v })} testId="pl-lang-es" />
+            <Toggle label="de" checked={cfg.langDe} onChange={(v) => set({ langDe: v })} testId="pl-lang-de" />
+          </div>
+          <NumField label={t(ui.seed)} value={cfg.seed} min={1} max={999} onChange={(v) => set({ seed: v })} testId="pl-seed" />
+        </>
+      }
+      inspector={
+        sel ? (
+          <div data-testid="pl-inspector">
+            <KV
+              rows={[
+                ['doc_id', sel.doc.doc_id],
+                ['source', sel.doc.source],
+                ['domain', sel.doc.domain],
+                ['language', sel.doc.language],
+                ['licence', sel.doc.licence],
+                ['content_hash', sel.content_hash],
+                ['words', String(sel.words)],
+                ['symbol_ratio', num(sel.symbolRatio, 2)],
+                ['status', status(sel)],
+                ...(sel.collidesWith ? ([[t(c.iCollides), sel.collidesWith]] as [string, string][]) : []),
+              ]}
+            />
+            <h4 style={{ marginTop: 12 }}>{t(c.iRaw)}</h4>
+            <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', padding: '8px 10px', fontSize: '0.78rem' }}>{sel.doc.raw}</pre>
+            <h4 style={{ marginTop: 12 }}>{t(sel.kept ? c.iFinal : c.iFinalDropped)}</h4>
+            <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', padding: '8px 10px', fontSize: '0.78rem' }}>{sel.text}</pre>
+            <h4 style={{ marginTop: 12 }}>{t(c.iHistory)}</h4>
+            <ol style={{ paddingLeft: 18, margin: 0, fontSize: '0.84rem' }} data-testid="pl-history">
+              {sel.history.map((h, i) => (
+                <li key={i} style={{ marginBottom: 3 }}>
+                  <span className={`kind k-${h.action === 'dropped' ? 'fault' : h.action === 'modified' ? 'compute' : 'data'}`}>
+                    {h.action === 'dropped' ? '✕ ' : h.action === 'modified' ? '● ' : '■ '}
+                    {t(STAGE_LABEL[h.stage])}
+                  </span>
+                  {' — '}
+                  {t(h.action === 'dropped' ? c.aDropped : h.action === 'modified' ? c.aModified : c.aKept)}
+                  {h.reason && <>: {t(REASON_LABEL[h.reason])}</>}
+                  {h.detail && (
+                    <>
+                      <br />
+                      <code>{h.detail}</code>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : (
+          <p className="muted">{t(c.none)}</p>
+        )
+      }
+      result={
+        <>
+          <p data-testid="pl-result">
+            <Rich s={c.rKept} vars={{ total, kept: m.doc_count, p: pct(share(m.doc_count, total)), dropped, breakdown: breakdown.length ? breakdown.join(t(l('，', ', '))) : t(c.rNoDrop) }} />{' '}
+            {changes.length === 0 ? <Rich s={c.rMixSame} vars={{ w: m.by_domain.web, c: m.by_domain.code, m: m.by_domain.math }} /> : <Rich s={c.rMix} vars={{ changes: changes.join(t(l('；', '; '))) }} />}
+          </p>
+          {r.missedPairs.length > 0 && (
+            <p>
+              <Rich s={c.rMissed} vars={{ m: r.missedPairs.length }} />
+            </p>
+          )}
+          <p>
+            <Rich s={c.rRelease} vars={{ id: m.release_id, same: sameRelease ? t(c.rSameSuffix) : t(c.rDiffSuffix, { id: base.manifest.release_id }) }} />
+          </p>
+          <p>
+            <Rich s={c.rCaveat} />
+          </p>
+        </>
+      }
+    >
+      <Stats>
+        <Stat label={t(c.sKept)} value={m.doc_count} note={t(c.sKeptNote, { n: total, p: pct(share(m.doc_count, total)) })} testId="pl-kept" />
+        <Stat label={t(c.sDropped)} value={dropped} tone={dropped > total / 2 ? 'warn' : undefined} testId="pl-dropped" />
+        <Stat label={t(c.sRelease)} value={<span style={{ fontSize: '0.8rem', wordBreak: 'break-all' }}>{m.release_id}</span>} note={sameRelease ? t(c.sSame) : t(c.sDiff, { id: base.manifest.release_id })} tone={sameRelease ? undefined : 'info'} testId="pl-release" />
+        <Stat label={t(c.sCompare)} value={r.comparisons} note={t(c.sCompareNote, { n: r.allPairsCount, m: r.missedPairs.length })} tone={r.missedPairs.length > 0 ? 'warn' : undefined} testId="pl-comparisons" />
+      </Stats>
+
+      <div data-testid="pl-funnel">
+        <DataTable
+          compact
+          caption={t(c.funnel)}
+          head={[t(c.hStage), t(c.hIn), t(c.hOut), t(c.hDropped), t(c.hModified), t(c.hBar)]}
+          rows={r.counts.map((s) => [
+            <span key="s">
+              {t(STAGE_LABEL[s.stage])} <code>{s.stage}</code>
+            </span>,
+            s.in,
+            s.out,
+            s.dropped > 0 ? <span key="d" className="kind k-fault">{`✕ ${s.dropped}`}</span> : 0,
+            s.modified > 0 ? <span key="m" className="kind k-compute">{`● ${s.modified}`}</span> : 0,
+            <span key="b" className="bar-track" style={{ display: 'block', minWidth: 90 }} aria-hidden="true">
+              <span className="bar-fill k-data" style={{ width: `${(s.out / maxOut) * 100}%` }} />
+            </span>,
+          ])}
+        />
+      </div>
+      {templateDrop && (
+        <Callout tone="warn" testId="pl-warn-template">
+          <Rich s={c.warnTemplate} vars={{ j: jac('doc_010', 'doc_011') }} />
+        </Callout>
+      )}
+      {codeDrop && (
+        <Callout tone="warn" testId="pl-warn-code">
+          <Rich s={c.warnCode} vars={{ j: jac('doc_021', 'doc_022') }} />{rec('doc_012')?.reason === 'near_duplicate' && <> <Rich s={c.warnCodeCost} /></>}
+        </Callout>
+      )}
+
+      <div data-testid="pl-dist">
+        <DataTable
+          compact
+          caption={t(c.dist)}
+          head={[t(c.hGroup), t(c.hRaw), t(c.hDefault), t(c.hNow), t(c.hDelta)]}
+          rows={groups.map((g) => {
+            const d = (share(g.now, m.doc_count) - share(g.def, base.manifest.doc_count)) * 100;
+            return [<code key="k">{g.key}</code>, cell(g.raw, total), cell(g.def, base.manifest.doc_count), cell(g.now, m.doc_count), Math.abs(d) < 0.05 ? '0' : t(c.pp, { x: `${d > 0 ? '+' : ''}${num(d, 1)}` })];
+          })}
+        />
+      </div>
+
+      <Segmented label={t(c.docs)} value={cfg.show} onChange={(v) => set({ show: v })} testId="pl-show" options={[{ value: 'all', label: `${t(c.showAll)} (${total})` }, { value: 'kept', label: `${t(c.showKept)} (${m.doc_count})` }, { value: 'dropped', label: `${t(c.showDropped)} (${dropped})` }]} />
+      <div data-testid="pl-docs" style={{ maxHeight: 420, overflowY: 'auto' }}>
+        <DataTable
+          compact
+          head={[t(c.hDoc), t(c.hStatus), t(c.hDomain), t(c.hLang), t(c.hRole), t(c.hWords)]}
+          rows={rows.map((x) => {
+            const n = Number(x.doc.doc_id.slice(4));
+            return [
+              <button key="b" type="button" className={`tok${cfg.doc === n ? ' sel' : ''}`} style={{ cursor: 'pointer', color: 'inherit' }} aria-pressed={cfg.doc === n} onClick={() => set({ doc: n })} data-testid={`pl-doc-${x.doc.doc_id}`}>
+                {x.doc.doc_id}
+              </button>,
+              <span key="s" className={`kind k-${x.kept ? 'data' : 'fault'}`}>
+                {status(x)}
+                {x.collidesWith ? ` → ${x.collidesWith}` : ''}
+              </span>,
+              x.doc.domain,
+              x.doc.language,
+              x.doc.role,
+              x.words,
+            ];
+          })}
+        />
+      </div>
+
+      <details open={manifestOpen} onToggle={(e) => setManifestOpen((e.target as HTMLDetailsElement).open)} data-testid="pl-manifest">
+        <summary>{t(c.manifest)}</summary>
+        <KV
+          rows={[
+            ['release_id', m.release_id],
+            ['immutable', String(m.immutable)],
+            ['schema_version', m.schema_version],
+            ['doc_count', String(m.doc_count)],
+            ['checksum', m.checksum],
+            ['by_domain', JSON.stringify(m.by_domain)],
+            ['by_language', JSON.stringify(m.by_language)],
+            ['dropped', JSON.stringify(m.dropped, null, 1)],
+            ['transformations', m.transformations.join(' → ')],
+            ['curation_config', JSON.stringify(m.curation_config, null, 1)],
+            ...m.shards.map((s) => [s.shard_id, `${s.doc_ids.length} docs · checksum ${s.checksum} · ${s.doc_ids[0]}…${s.doc_ids[s.doc_ids.length - 1]}`] as [string, string]),
+          ]}
+        />
+      </details>
+    </LabFrame>
+  );
+}
